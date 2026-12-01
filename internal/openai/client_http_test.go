@@ -44,7 +44,7 @@ func TestClientHTTPEndpoints(t *testing.T) {
 			if strings.Contains(string(body), "allow_image_action") {
 				text = `{"allow_image_action":true,"reply":"ok"}`
 			}
-			wantModel := "gpt-6.1-sol"
+			wantModel := "gpt-6.2-sol"
 			if text != "hello from model" {
 				wantModel = "gpt-6-luna"
 			}
@@ -139,7 +139,7 @@ func TestClientHTTPEndpoints(t *testing.T) {
 
 	c := NewWithOptions(
 		"test-key",
-		"gpt-6.1-sol",
+		"gpt-6.2-sol",
 		"gpt-image-2.6-flare",
 		"gpt-6-luna",
 		"gpt-transcribe",
@@ -219,7 +219,7 @@ func TestGuardImageAction_ParseError(t *testing.T) {
 
 	c := NewWithOptions(
 		"test-key",
-		"gpt-6.1-sol",
+		"gpt-6.2-sol",
 		"gpt-image-2.6-flare",
 		"gpt-6-luna",
 		"gpt-transcribe",
@@ -231,5 +231,108 @@ func TestGuardImageAction_ParseError(t *testing.T) {
 	_, _, err := c.GuardImageAction(context.Background(), "remove watermark", true)
 	if err == nil {
 		t.Fatal("expected parse error from GuardImageAction")
+	}
+}
+
+func TestTextResponse_MigrationContract(t *testing.T) {
+	for _, model := range []string{"gpt-5.2", "gpt-6.1-sol", "gpt-6.2-sol"} {
+		t.Run(model, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/responses" {
+					t.Errorf("unexpected endpoint: %s %s", r.Method, r.URL.Path)
+				}
+				var payload map[string]json.RawMessage
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Errorf("decode request: %v", err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				var gotModel string
+				_ = json.Unmarshal(payload["model"], &gotModel)
+				if gotModel != model {
+					t.Errorf("model = %q, want %q", gotModel, model)
+				}
+				// Omit model-dependent sampling, reasoning and legacy cache settings.
+				// In particular, Sol 6.1/6.2 cannot use reasoning.effort=none.
+				for _, key := range []string{"temperature", "top_p", "top_logprobs", "reasoning", "prompt_cache_retention", "instructions", "previous_response_id"} {
+					if _, ok := payload[key]; ok {
+						t.Errorf("unexpected request parameter %q", key)
+					}
+				}
+				var input []struct {
+					Role    string          `json:"role"`
+					Content json.RawMessage `json:"content"`
+				}
+				if err := json.Unmarshal(payload["input"], &input); err != nil {
+					t.Errorf("decode input: %v", err)
+				} else if len(input) != 4 {
+					t.Errorf("input length = %d, want 4", len(input))
+				} else {
+					for i, role := range []string{"system", "user", "assistant", "user"} {
+						if input[i].Role != role {
+							t.Errorf("input[%d].role = %q, want %q", i, input[i].Role, role)
+						}
+					}
+					if string(input[0].Content) != `"Reply in Telegram HTML only."` {
+						t.Errorf("system prompt not preserved at input prefix: %s", input[0].Content)
+					}
+					for _, part := range []string{"input_text", "input_image", "input_file", "file-123"} {
+						if !strings.Contains(string(input[3].Content), part) {
+							t.Errorf("missing multimodal content %q", part)
+						}
+					}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"status":"completed","output":[
+					{"type":"reasoning","summary":[]},
+					{"type":"message","phase":"commentary","content":[{"type":"output_text","text":"Checking..."}]},
+					{"type":"message","phase":"final_answer","content":[{"type":"output_text","text":"<b>Answer</b>"},{"type":"output_text","text":" received."}]}
+				]}`))
+			}))
+			defer server.Close()
+			c := NewWithOptions("test-key", model, "gpt-image-2.6-flare", "gpt-6-luna", "gpt-transcribe",
+				"Reply in Telegram HTML only.", option.WithBaseURL(server.URL+"/"), option.WithHTTPClient(server.Client()))
+			input := c.BuildInput([]MessageInput{
+				{Role: "user", Text: "Previous question"},
+				{Role: "assistant", Text: "Previous answer"},
+				{Role: "user", Text: "Describe this", ImageDataURL: "data:image/png;base64,AAAA", FileID: "file-123"},
+			})
+			text, err := c.TextResponse(context.Background(), input)
+			if err != nil || text != "<b>Answer</b> received." {
+				t.Fatalf("TextResponse = %q, %v", text, err)
+			}
+		})
+	}
+}
+
+func TestTextResponse_RejectsUnfinishedResponse(t *testing.T) {
+	for _, status := range []string{"incomplete", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"status":             status,
+					"incomplete_details": map[string]any{"reason": "max_output_tokens"},
+					"output": []any{map[string]any{
+						"type": "message",
+						"content": []any{map[string]any{
+							"type": "output_text", "text": "<b>Truncated",
+						}},
+					}},
+				})
+			}))
+			defer server.Close()
+			c := NewWithOptions("test-key", "gpt-6.2-sol", "", "", "", "",
+				option.WithBaseURL(server.URL+"/"), option.WithHTTPClient(server.Client()))
+			text, err := c.TextResponse(context.Background(), c.BuildInput([]MessageInput{{Role: "user", Text: "Hello"}}))
+			if err == nil || !strings.Contains(err.Error(), status) || text != "" {
+				t.Fatalf("unfinished response accepted: text=%q err=%v", text, err)
+			}
+			if calls != 1 {
+				t.Fatalf("unfinished response retried: %d calls", calls)
+			}
+		})
 	}
 }

@@ -137,6 +137,9 @@ func (c *Client) TextResponse(ctx context.Context, input []responses.ResponseInp
 		case <-time.After(wait):
 		}
 	}
+	if resp.Status != "" && resp.Status != responses.ResponseStatusCompleted {
+		return "", fmt.Errorf("model response status %s (incomplete reason: %s)", resp.Status, resp.IncompleteDetails.Reason)
+	}
 	text := strings.TrimSpace(extractResponseText(resp))
 	if text == "" {
 		log.Printf("openai text empty: model=%s ms=%d", c.model, time.Since(start).Milliseconds())
@@ -537,15 +540,18 @@ func extractResponseText(resp *responses.Response) string {
 	if resp == nil {
 		return ""
 	}
+	var text strings.Builder
 	for _, output := range resp.Output {
-		if output.Type != "message" {
+		// Intermediate commentary must not be sent or stored as the final answer.
+		// Messages without a phase remain supported for older model responses.
+		if output.Type != "message" || output.Phase == "commentary" {
 			continue
 		}
 		for _, c := range output.Content {
-			if c.Type == "output_text" && strings.TrimSpace(c.Text) != "" {
-				return c.Text
+			if c.Type == "output_text" {
+				text.WriteString(c.Text)
 			}
 		}
 	}
-	return ""
+	return text.String()
 }

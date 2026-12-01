@@ -86,7 +86,7 @@ go run ./cmd/bot
 | `TELEGRAM_TOKEN` | Yes | - | Telegram Bot API token from BotFather. | `123456:ABC...` |
 | `OPENAI_API_KEY` | Yes | - | OpenAI API key used for all model calls. | `sk-proj-...` |
 | `ALLOWED_TG_IDS` | Yes | - | Comma-separated Telegram user IDs allowed to use the bot. | `123456789,987654321` |
-| `OPENAI_MODEL` | No | `gpt-6.1-sol` | Main text model for chat responses. | `gpt-6.1-sol` |
+| `OPENAI_MODEL` | No | `gpt-6.2-sol` | Main text model for chat responses. | `gpt-6.2-sol` |
 | `IMAGE_MODEL` | No | `gpt-image-2.6-flare` | Model used for image generation/editing. | `gpt-image-2.6-flare` |
 | `ROUTER_MODEL` | No | `gpt-6-luna` | Model used to route text vs image actions. | `gpt-6-luna` |
 | `SYSTEM_PROMPT` | No | empty | Custom behavior prompt appended to base Telegram HTML prompt. | `You are a helpful assistant.` |
@@ -101,6 +101,10 @@ go run ./cmd/bot
 - `/reset` — clears conversation memory for the current chat.
 
 ## Testing
+
+See the [model migration audit](docs/model-migration.md) for compatibility checks,
+behavior changes and remaining live validation. When upgrading an existing
+deployment, update `OPENAI_MODEL` in your `.env` if it still selects an older model.
 
 ```bash
 go test -count=1 ./...

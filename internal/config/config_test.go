@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestLoadDefaultsAndRequiredEnv(t *testing.T) {
+func TestLoad_DefaultsWhenOptionalEnvIsEmpty(t *testing.T) {
 	t.Setenv("TELEGRAM_TOKEN", "tg-token")
 	t.Setenv("OPENAI_API_KEY", "oa-key")
 	t.Setenv("ALLOWED_TG_IDS", "1, 2")
@@ -24,7 +24,7 @@ func TestLoadDefaultsAndRequiredEnv(t *testing.T) {
 		t.Fatalf("Load returned error: %v", err)
 	}
 
-	if cfg.OpenAIModel != "gpt-6.1-sol" || cfg.ImageModel != "gpt-image-2.6-flare" || cfg.RouterModel != "gpt-6-luna" {
+	if cfg.OpenAIModel != "gpt-6.2-sol" || cfg.ImageModel != "gpt-image-2.6-flare" || cfg.RouterModel != "gpt-6-luna" {
 		t.Fatalf("unexpected default models: %+v", cfg)
 	}
 	if cfg.TranscribeModel != "gpt-transcribe" {

@@ -39,7 +39,7 @@ func Load() (Config, error) {
 
 	cfg.OpenAIModel = strings.TrimSpace(os.Getenv("OPENAI_MODEL"))
 	if cfg.OpenAIModel == "" {
-		cfg.OpenAIModel = "gpt-6.1-sol"
+		cfg.OpenAIModel = "gpt-6.2-sol"
 	}
 
 	cfg.ImageModel = strings.TrimSpace(os.Getenv("IMAGE_MODEL"))

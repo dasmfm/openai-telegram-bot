@@ -121,6 +121,58 @@ func TestExtractResponseText(t *testing.T) {
 	}
 }
 
+func TestExtractResponseText_MultipleItemsAndPhases(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		want    string
+	}{
+		{
+			name: "reasoning before text",
+			payload: `{"output":[
+				{"type":"reasoning","summary":[{"type":"summary_text","text":"internal summary"}]},
+				{"type":"message","content":[{"type":"output_text","text":"answer"}]}
+			]}`,
+			want: "answer",
+		},
+		{
+			name: "all text parts",
+			payload: `{"output":[
+				{"type":"message","content":[{"type":"output_text","text":"<b>Hello</b>"},{"type":"output_text","text":" world"}]},
+				{"type":"message","content":[{"type":"output_text","text":"!"}]}
+			]}`,
+			want: "<b>Hello</b> world!",
+		},
+		{
+			name: "final answer instead of commentary",
+			payload: `{"output":[
+				{"type":"message","phase":"commentary","content":[{"type":"output_text","text":"Checking..."}]},
+				{"type":"reasoning","summary":[]},
+				{"type":"message","phase":"final_answer","content":[{"type":"output_text","text":"Final "},{"type":"output_text","text":"answer"}]}
+			]}`,
+			want: "Final answer",
+		},
+		{
+			name: "commentary is not an answer",
+			payload: `{"output":[
+				{"type":"message","phase":"commentary","content":[{"type":"output_text","text":"Checking..."}]}
+			]}`,
+			want: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var resp responses.Response
+			if err := json.Unmarshal([]byte(tt.payload), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if got := extractResponseText(&resp); got != tt.want {
+				t.Fatalf("extractResponseText() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestClassifyQueryContainsEditInstructions(t *testing.T) {
 	text := "убери объект на фото"
 	query := "Classify the user request. Reply with ONLY 'IMAGE' if it requests generating a new image OR editing/modifying an existing image. Reply with ONLY 'TEXT' otherwise.\n\nRequest:\n" + text

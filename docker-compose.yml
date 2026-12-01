@@ -6,7 +6,7 @@ services:
     environment:
       TELEGRAM_TOKEN: ${TELEGRAM_TOKEN}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6.1-sol}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6.2-sol}
       IMAGE_MODEL: ${IMAGE_MODEL:-gpt-image-2.6-flare}
       ROUTER_MODEL: ${ROUTER_MODEL:-gpt-6-luna}
       SYSTEM_PROMPT: ${SYSTEM_PROMPT}
