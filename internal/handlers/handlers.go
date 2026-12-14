@@ -10,7 +10,7 @@ import (
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4/responses"
 
 	"github.com/dasmfm/openai-telegram-bot/internal/memory"
 	openaiwrap "github.com/dasmfm/openai-telegram-bot/internal/openai"

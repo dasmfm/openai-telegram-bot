@@ -4,25 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4/responses"
 )
-
-type tempNetErr struct {
-	msg       string
-	timeout   bool
-	temporary bool
-}
-
-func (e tempNetErr) Error() string   { return e.msg }
-func (e tempNetErr) Timeout() bool   { return e.timeout }
-func (e tempNetErr) Temporary() bool { return e.temporary }
 
 func TestBuildInput_IncludesSystemRoleAndMedia(t *testing.T) {
 	c := New("test-key", "gpt-5.2", "gpt-image-1-mini", "gpt-5-mini", "whisper-1", "system rules")
@@ -85,24 +73,6 @@ func TestFilenameForContentType(t *testing.T) {
 		if got := filenameForContentType(in); got != want {
 			t.Fatalf("filenameForContentType(%q)=%q want %q", in, got, want)
 		}
-	}
-}
-
-func TestShouldRetryOpenAI(t *testing.T) {
-	if shouldRetryOpenAI(nil) {
-		t.Fatal("nil error must not retry")
-	}
-	if shouldRetryOpenAI(context.Canceled) {
-		t.Fatal("context canceled must not retry")
-	}
-	if !shouldRetryOpenAI(tempNetErr{msg: "timeout", timeout: true}) {
-		t.Fatal("timeout net.Error must retry")
-	}
-	if !shouldRetryOpenAI(errors.New("remote error: tls: bad record MAC")) {
-		t.Fatal("tls error must retry")
-	}
-	if shouldRetryOpenAI(errors.New("400 bad request")) {
-		t.Fatal("generic bad request must not retry")
 	}
 }
 
@@ -184,18 +154,6 @@ func TestClassifyQueryContainsEditInstructions(t *testing.T) {
 	}
 }
 
-func TestShouldRetryOpenAI_NetTemporary(t *testing.T) {
-	err := tempNetErr{msg: "temporary network", temporary: true}
-	if !shouldRetryOpenAI(err) {
-		t.Fatalf("expected retry for temporary net error: %v", err)
-	}
-
-	err = tempNetErr{msg: "permanent", temporary: false, timeout: false}
-	if shouldRetryOpenAI(err) {
-		t.Fatalf("did not expect retry for permanent net error: %v", err)
-	}
-}
-
 func TestBuildInput_MapsRoles(t *testing.T) {
 	c := New("test-key", "gpt-5.2", "gpt-image-1-mini", "gpt-5-mini", "whisper-1", "")
 	items := c.BuildInput([]MessageInput{{Role: "assistant", Text: "a"}, {Role: "developer", Text: "d"}, {Role: "system", Text: "s"}})
@@ -208,23 +166,6 @@ func TestBuildInput_MapsRoles(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing role marker %s in %s", want, s)
 		}
-	}
-}
-
-func TestShouldRetryOpenAI_StringCases(t *testing.T) {
-	cases := []string{
-		"unexpected EOF",
-		"connection reset by peer",
-		"server sent GOAWAY",
-		"broken pipe",
-	}
-	for _, msg := range cases {
-		if !shouldRetryOpenAI(errors.New(msg)) {
-			t.Fatalf("expected retry for message %q", msg)
-		}
-	}
-	if _, ok := interface{}(tempNetErr{}).(net.Error); !ok {
-		t.Fatal("tempNetErr must implement net.Error")
 	}
 }
 

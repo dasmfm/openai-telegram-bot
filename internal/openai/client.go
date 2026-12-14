@@ -9,14 +9,13 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/responses"
 )
 
 type Client struct {
@@ -118,24 +117,10 @@ func (c *Client) TextResponse(ctx context.Context, input []responses.ResponseInp
 		Input: responses.ResponseNewParamsInputUnion{OfInputItemList: input},
 		Model: openai.ChatModel(c.model),
 	}
-	var resp *responses.Response
-	var err error
-	for attempt := 0; attempt <= 2; attempt++ {
-		resp, err = c.inner.Responses.New(ctx, params)
-		if err == nil {
-			break
-		}
-		if !shouldRetryOpenAI(err) || attempt == 2 {
-			log.Printf("openai text error: model=%s ms=%d err=%v", c.model, time.Since(start).Milliseconds(), err)
-			return "", err
-		}
-		wait := time.Duration(attempt+1) * 500 * time.Millisecond
-		log.Printf("openai text retry: model=%s attempt=%d wait_ms=%d err=%v", c.model, attempt+1, wait.Milliseconds(), err)
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(wait):
-		}
+	resp, err := c.inner.Responses.New(ctx, params)
+	if err != nil {
+		log.Printf("openai text error: model=%s ms=%d err=%v", c.model, time.Since(start).Milliseconds(), err)
+		return "", err
 	}
 	if resp.Status != "" && resp.Status != responses.ResponseStatusCompleted {
 		return "", fmt.Errorf("model response status %s (incomplete reason: %s)", resp.Status, resp.IncompleteDetails.Reason)
@@ -154,33 +139,16 @@ func (c *Client) Transcribe(ctx context.Context, data []byte, filename string, c
 	log.Printf("openai transcribe start: model=%s bytes=%d", c.transcribeModel, len(data))
 	reader := bytes.NewReader(data)
 	file := openai.File(reader, filename, contentType)
-	var resp *openai.AudioTranscriptionNewResponseUnion
-	var err error
-	for attempt := 0; attempt <= 2; attempt++ {
-		resp, err = c.inner.Audio.Transcriptions.New(ctx, openai.AudioTranscriptionNewParams{
-			Model: openai.AudioModel(c.transcribeModel),
-			File:  file,
-		})
-		if err == nil {
-			break
-		}
-		if !shouldRetryOpenAI(err) || attempt == 2 {
-			log.Printf("openai transcribe error: model=%s ms=%d err=%v", c.transcribeModel, time.Since(start).Milliseconds(), err)
-			return "", err
-		}
-		wait := time.Duration(attempt+1) * 500 * time.Millisecond
-		log.Printf("openai transcribe retry: model=%s attempt=%d wait_ms=%d err=%v", c.transcribeModel, attempt+1, wait.Milliseconds(), err)
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(wait):
-		}
+	resp, err := c.inner.Audio.Transcriptions.New(ctx, openai.AudioTranscriptionNewParams{
+		Model: openai.AudioModel(c.transcribeModel),
+		File:  file,
+	})
+	if err != nil {
+		log.Printf("openai transcribe error: model=%s ms=%d err=%v", c.transcribeModel, time.Since(start).Milliseconds(), err)
+		return "", err
 	}
 
-	text := strings.TrimSpace(resp.AsTranscription().Text)
-	if text == "" {
-		text = strings.TrimSpace(resp.AsTranscriptionVerbose().Text)
-	}
+	text := strings.TrimSpace(resp.Text)
 	if text == "" {
 		log.Printf("openai transcribe empty: model=%s ms=%d", c.transcribeModel, time.Since(start).Milliseconds())
 		return "", fmt.Errorf("empty transcription")
@@ -194,27 +162,13 @@ func (c *Client) UploadFile(ctx context.Context, data []byte, filename string, c
 	log.Printf("openai file upload start: bytes=%d name=%s", len(data), filename)
 	reader := bytes.NewReader(data)
 	file := openai.File(reader, filename, contentType)
-	var res *openai.FileObject
-	var err error
-	for attempt := 0; attempt <= 2; attempt++ {
-		res, err = c.inner.Files.New(ctx, openai.FileNewParams{
-			File:    file,
-			Purpose: openai.FilePurposeUserData,
-		})
-		if err == nil {
-			break
-		}
-		if !shouldRetryOpenAI(err) || attempt == 2 {
-			log.Printf("openai file upload error: ms=%d err=%v", time.Since(start).Milliseconds(), err)
-			return "", err
-		}
-		wait := time.Duration(attempt+1) * 500 * time.Millisecond
-		log.Printf("openai file upload retry: attempt=%d wait_ms=%d err=%v", attempt+1, wait.Milliseconds(), err)
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(wait):
-		}
+	res, err := c.inner.Files.New(ctx, openai.FileNewParams{
+		File:    file,
+		Purpose: openai.FilePurposeUserData,
+	})
+	if err != nil {
+		log.Printf("openai file upload error: ms=%d err=%v", time.Since(start).Milliseconds(), err)
+		return "", err
 	}
 	if res.ID == "" {
 		log.Printf("openai file upload empty id: ms=%d", time.Since(start).Milliseconds())
@@ -245,28 +199,14 @@ func (c *Client) GenerateImage(ctx context.Context, prompt string) ([]byte, erro
 	}
 	start := time.Now()
 	log.Printf("openai image start: model=%s", c.imageModel)
-	var resp *openai.ImagesResponse
-	var err error
-	for attempt := 0; attempt <= 2; attempt++ {
-		resp, err = c.inner.Images.Generate(ctx, openai.ImageGenerateParams{
-			Prompt: prompt,
-			Model:  openai.ImageModel(c.imageModel),
-			N:      openai.Int(1),
-		})
-		if err == nil {
-			break
-		}
-		if !shouldRetryOpenAI(err) || attempt == 2 {
-			log.Printf("openai image error: model=%s ms=%d err=%v", c.imageModel, time.Since(start).Milliseconds(), err)
-			return nil, err
-		}
-		wait := time.Duration(attempt+1) * 500 * time.Millisecond
-		log.Printf("openai image retry: model=%s attempt=%d wait_ms=%d err=%v", c.imageModel, attempt+1, wait.Milliseconds(), err)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-		}
+	resp, err := c.inner.Images.Generate(ctx, openai.ImageGenerateParams{
+		Prompt: prompt,
+		Model:  openai.ImageModel(c.imageModel),
+		N:      openai.Int(1),
+	})
+	if err != nil {
+		log.Printf("openai image error: model=%s ms=%d err=%v", c.imageModel, time.Since(start).Milliseconds(), err)
+		return nil, err
 	}
 	if len(resp.Data) == 0 {
 		log.Printf("openai image empty data: model=%s ms=%d", c.imageModel, time.Since(start).Milliseconds())
@@ -307,29 +247,16 @@ func (c *Client) EditImage(ctx context.Context, prompt string, imageDataURL stri
 	reader := bytes.NewReader(data)
 	filename := filenameForContentType(contentType)
 	file := openai.File(reader, filename, contentType)
-	var resp *openai.ImagesResponse
-	for attempt := 0; attempt <= 2; attempt++ {
-		resp, err = c.inner.Images.Edit(ctx, openai.ImageEditParams{
-			Image: openai.ImageEditParamsImageUnion{
-				OfFile: file,
-			},
-			Prompt: prompt,
-			Model:  openai.ImageModel(c.imageModel),
-		})
-		if err == nil {
-			break
-		}
-		if !shouldRetryOpenAI(err) || attempt == 2 {
-			log.Printf("openai image edit error: model=%s ms=%d err=%v", c.imageModel, time.Since(start).Milliseconds(), err)
-			return nil, err
-		}
-		wait := time.Duration(attempt+1) * 500 * time.Millisecond
-		log.Printf("openai image edit retry: model=%s attempt=%d wait_ms=%d err=%v", c.imageModel, attempt+1, wait.Milliseconds(), err)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-		}
+	resp, err := c.inner.Images.Edit(ctx, openai.ImageEditParams{
+		Image: openai.ImageEditParamsImageUnion{
+			OfFile: file,
+		},
+		Prompt: prompt,
+		Model:  openai.ImageModel(c.imageModel),
+	})
+	if err != nil {
+		log.Printf("openai image edit error: model=%s ms=%d err=%v", c.imageModel, time.Since(start).Milliseconds(), err)
+		return nil, err
 	}
 	if len(resp.Data) == 0 {
 		log.Printf("openai image edit empty data: model=%s ms=%d", c.imageModel, time.Since(start).Milliseconds())
@@ -405,50 +332,6 @@ func decodeDataURL(dataURL string) ([]byte, string, error) {
 		contentType = "image/jpeg"
 	}
 	return data, contentType, nil
-}
-
-func shouldRetryOpenAI(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return netErr.Timeout() || netErr.Temporary()
-	}
-	msg := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(msg, "tls:"):
-		return true
-	case strings.Contains(msg, "unexpected eof"):
-		return true
-	case strings.Contains(msg, "connection reset"):
-		return true
-	case strings.Contains(msg, "connection refused"):
-		return true
-	case strings.Contains(msg, "connection aborted"):
-		return true
-	case strings.Contains(msg, "bad record mac"):
-		return true
-	case strings.Contains(msg, "broken pipe"):
-		return true
-	case strings.Contains(msg, "server sent goaway"):
-		return true
-	case strings.Contains(msg, "429 too many requests"):
-		return true
-	case strings.Contains(msg, "500 internal server error"):
-		return true
-	case strings.Contains(msg, "502 bad gateway"):
-		return true
-	case strings.Contains(msg, "503 service unavailable"):
-		return true
-	case strings.Contains(msg, "504 gateway timeout"):
-		return true
-	default:
-		return false
-	}
 }
 
 func filenameForContentType(contentType string) string {
@@ -540,18 +423,14 @@ func extractResponseText(resp *responses.Response) string {
 	if resp == nil {
 		return ""
 	}
-	var text strings.Builder
+	// OutputText joins text parts but also includes intermediate commentary.
+	answer := responses.Response{
+		Output: make([]responses.ResponseOutputItemUnion, 0, len(resp.Output)),
+	}
 	for _, output := range resp.Output {
-		// Intermediate commentary must not be sent or stored as the final answer.
-		// Messages without a phase remain supported for older model responses.
-		if output.Type != "message" || output.Phase == "commentary" {
-			continue
-		}
-		for _, c := range output.Content {
-			if c.Type == "output_text" {
-				text.WriteString(c.Text)
-			}
+		if output.Type == "message" && output.Phase != responses.ResponseOutputMessagePhaseCommentary {
+			answer.Output = append(answer.Output, output)
 		}
 	}
-	return text.String()
+	return answer.OutputText()
 }

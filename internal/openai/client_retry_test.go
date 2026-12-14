@@ -4,17 +4,19 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v4/option"
 )
 
 func TestTextResponse_RetriesOnServerError(t *testing.T) {
 	var calls int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if calls < 3 {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -46,7 +48,7 @@ func TestTextResponse_RetriesOnServerError(t *testing.T) {
 
 func TestTextResponse_NoRetryOnBadRequest(t *testing.T) {
 	var calls int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":{"message":"bad request"}}`))
@@ -63,8 +65,50 @@ func TestTextResponse_NoRetryOnBadRequest(t *testing.T) {
 	}
 }
 
+func TestTextResponse_StopsAfterSDKRetryLimit(t *testing.T) {
+	var calls int
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After-Ms", "1")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"message":"still unavailable"}}`))
+	}))
+	defer server.Close()
+
+	c := NewWithOptions("k", "gpt-6.2-sol", "", "", "", "",
+		option.WithBaseURL(server.URL+"/"), option.WithHTTPClient(server.Client()))
+	_, err := c.TextResponse(context.Background(), c.BuildInput([]MessageInput{{Role: "user", Text: "hello"}}))
+	if err == nil || calls != 3 {
+		t.Fatalf("want an error after exactly 3 requests, got %d requests and error %v", calls, err)
+	}
+}
+
+func TestTextResponse_NoRetryOnTruncatedSuccess(t *testing.T) {
+	var calls int
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		// Send fewer bytes than promised to simulate a disconnect after 200 OK.
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"output":[`)
+	}))
+	defer server.Close()
+
+	c := NewWithOptions("k", "gpt-6.2-sol", "", "", "", "",
+		option.WithBaseURL(server.URL+"/"), option.WithHTTPClient(server.Client()))
+	text, err := c.TextResponse(context.Background(), c.BuildInput([]MessageInput{{Role: "user", Text: "hello"}}))
+	if text != "" || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("want empty text and unexpected EOF, got %q and %v", text, err)
+	}
+	if calls != 1 {
+		t.Fatalf("want exactly one request after truncated success, got %d", calls)
+	}
+}
+
 func TestTextResponse_EmptyOutput(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"output": []any{}})
 	}))
@@ -79,7 +123,7 @@ func TestTextResponse_EmptyOutput(t *testing.T) {
 
 func TestGenerateImage_NoRetryOnBadRequest(t *testing.T) {
 	var calls int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":{"message":"bad request"}}`))
@@ -102,7 +146,7 @@ func TestGenerateImage_UsesURLBranch(t *testing.T) {
 	}))
 	defer imgServer.Close()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"data": []any{map[string]any{"url": imgServer.URL}},
@@ -129,7 +173,7 @@ func TestGenerateImage_EdgeErrors(t *testing.T) {
 	})
 
 	t.Run("empty data", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
 		}))
@@ -141,7 +185,7 @@ func TestGenerateImage_EdgeErrors(t *testing.T) {
 	})
 
 	t.Run("bad b64", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": []any{map[string]any{"b64_json": "***not-b64***"}},
@@ -155,7 +199,7 @@ func TestGenerateImage_EdgeErrors(t *testing.T) {
 	})
 
 	t.Run("empty response object", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": []any{map[string]any{}},
@@ -171,7 +215,7 @@ func TestGenerateImage_EdgeErrors(t *testing.T) {
 
 func TestEditImage_RetriesOnTooManyRequests(t *testing.T) {
 	var calls int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if calls < 3 {
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -215,7 +259,7 @@ func TestEditImage_EdgeErrors(t *testing.T) {
 	})
 
 	t.Run("empty data", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
 		}))
@@ -228,7 +272,7 @@ func TestEditImage_EdgeErrors(t *testing.T) {
 	})
 
 	t.Run("bad b64", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": []any{map[string]any{"b64_json": "***not-b64***"}},
@@ -245,7 +289,7 @@ func TestEditImage_EdgeErrors(t *testing.T) {
 
 func TestTranscribe_RetriesOnServerError(t *testing.T) {
 	var calls int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if r.URL.Path != "/audio/transcriptions" {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
@@ -275,10 +319,20 @@ func TestTranscribe_RetriesOnServerError(t *testing.T) {
 
 func TestUploadFile_RetriesOnServerError(t *testing.T) {
 	var calls int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if r.URL.Path != "/files" {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		file, _, err := r.FormFile("file")
+		if err != nil {
+			t.Errorf("attempt %d: read multipart file: %v", calls, err)
+		} else {
+			defer file.Close()
+			data, err := io.ReadAll(file)
+			if err != nil || string(data) != "data" {
+				t.Errorf("attempt %d: file = %q, err = %v", calls, data, err)
+			}
 		}
 		if calls < 3 {
 			w.WriteHeader(http.StatusBadGateway)
@@ -304,7 +358,7 @@ func TestUploadFile_RetriesOnServerError(t *testing.T) {
 }
 
 func TestUploadFile_EmptyID(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": ""})
 	}))
@@ -317,7 +371,7 @@ func TestUploadFile_EmptyID(t *testing.T) {
 }
 
 func TestTranscribe_EmptyText(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"text": ""})
 	}))
@@ -335,7 +389,7 @@ func TestDeleteFile_EdgeCases(t *testing.T) {
 		t.Fatalf("empty file id should be no-op, got %v", err)
 	}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte(`{"error":{"message":"boom"}}`))
 	}))

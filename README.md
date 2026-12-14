@@ -95,6 +95,8 @@ go run ./cmd/bot
 | `REQUEST_TIMEOUT_SEC` | No | `120` | Timeout for OpenAI/Telegram request handling. | `120` |
 | `TRANSCRIBE_MODEL` | No | `gpt-transcribe` | Model used for voice transcription. | `gpt-transcribe` |
 
+If you set a custom `OPENAI_BASE_URL` for the bot process, use HTTPS.
+
 ## Commands
 
 - `/help` — shows a short help message with supported input types.

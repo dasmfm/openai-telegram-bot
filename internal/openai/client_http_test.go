@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v4/option"
 )
 
 func TestClientHTTPEndpoints(t *testing.T) {
@@ -27,7 +27,7 @@ func TestClientHTTPEndpoints(t *testing.T) {
 	}
 	s := &state{}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON := func(v any) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(v)
@@ -203,7 +203,7 @@ func TestClientHTTPEndpoints(t *testing.T) {
 }
 
 func TestGuardImageAction_ParseError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/responses" {
 			t.Fatalf("unexpected request path: %s", r.URL.Path)
 		}
@@ -237,7 +237,7 @@ func TestGuardImageAction_ParseError(t *testing.T) {
 func TestTextResponse_MigrationContract(t *testing.T) {
 	for _, model := range []string{"gpt-5.2", "gpt-6.1-sol", "gpt-6.2-sol"} {
 		t.Run(model, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost || r.URL.Path != "/responses" {
 					t.Errorf("unexpected endpoint: %s %s", r.Method, r.URL.Path)
 				}
@@ -309,7 +309,7 @@ func TestTextResponse_RejectsUnfinishedResponse(t *testing.T) {
 	for _, status := range []string{"incomplete", "failed"} {
 		t.Run(status, func(t *testing.T) {
 			calls := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(map[string]any{
